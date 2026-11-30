@@ -1,0 +1,74 @@
+
+name: Deploy IVMS 3.0 to AWS Development
+
+on:
+  push:
+    branches:
+      - aws-zero-trust-dev
+    paths:
+      - 'index.html'
+      - '.github/workflows/deploy-aws-dev.yml'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: ivms-aws-development
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy IVMS Development
+    if: github.ref == 'refs/heads/aws-zero-trust-dev'
+    runs-on: ubuntu-latest
+    environment: ivms-dev
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate website file
+        run: |
+          test -s index.html
+          echo "Website file exists"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: IVMS3-GitHub-Deploy
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Upload IVMS dashboard
+        env:
+          BUCKET: ${{ vars.IVMS_DEV_BUCKET }}
+        run: |
+          aws s3 cp index.html \
+            "s3://${BUCKET}/index.html" \
+            --content-type "text/html" \
+            --cache-control "no-cache"
+
+      - name: Invalidate CloudFront cache
+        env:
+          DISTRIBUTION: ${{ vars.IVMS_DEV_DISTRIBUTION_ID }}
+        run: |
+          INVALIDATION_ID=$(aws cloudfront create-invalidation \
+            --distribution-id "$DISTRIBUTION" \
+            --paths "/*" \
+            --query 'Invalidation.Id' \
+            --output text)
+
+          aws cloudfront wait invalidation-completed \
+            --distribution-id "$DISTRIBUTION" \
+            --id "$INVALIDATION_ID"
+
+      - name: Deployment summary
+        run: |
+          echo "IVMS 3.0 development deployment completed"
+          echo "https://d1htxuq5h0nebc.cloudfront.net/"
